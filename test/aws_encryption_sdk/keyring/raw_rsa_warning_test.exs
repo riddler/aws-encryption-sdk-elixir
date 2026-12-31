@@ -70,16 +70,28 @@ defmodule AwsEncryptionSdk.Keyring.RawRsaWarningTest do
       end
     end
 
-    test "logs each warning once across messages and keyrings", %{weak: weak} do
+    test "logs each warning once across messages, keyrings and processes", %{weak: weak} do
       log =
         capture_log(fn ->
           for name <- ["key-1", "key-1", "key-2"], do: wrap(keyring(:pkcs1_v1_5, weak, name))
+          Task.await(Task.async(fn -> wrap(keyring(:pkcs1_v1_5, weak, "key-3")) end))
         end)
 
       assert occurrences(log, @padding_text) == 1
       assert occurrences(log, @key_size_text) == 1
       assert log =~ ~s(key name "key-1")
       refute log =~ "key-2"
+      refute log =~ "key-3"
+    end
+
+    test "names the keyring, escaped onto one line", %{strong: strong} do
+      {:ok, keyring} =
+        RawRsa.new("ns\nforged", "key\nforged", :pkcs1_v1_5, public_key: strong.public)
+
+      log = capture_log(fn -> assert {:ok, _result} = wrap(keyring) end)
+
+      assert log =~ ~S|(key namespace "ns\nforged", key name "key\nforged")|
+      assert length(String.split(log, "\n", trim: true)) == 1
     end
 
     test "does not warn when wrapping fails" do
