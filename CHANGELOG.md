@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Adds a logged warning when `AwsEncryptionSdk.Keyring.RawRsa` wraps a data
+  key with `:pkcs1_v1_5` padding or with an RSA key under 3072 bits. Use
+  `{:oaep, :sha256}` or stronger and a key of 3072 bits or more for new
+  messages. Each of the two warnings is logged once per running node.
+  Wrapping still succeeds, every padding scheme stays supported, and
+  decrypting neither warns nor changes. To silence the warnings, call
+  `Logger.put_module_level(AwsEncryptionSdk.Keyring.RawRsa, :error)`.
+  `{:oaep, :sha1}` logs nothing; the docs now steer new messages away from
+  it.
+
 ## [1.2.2] - 2026-10-20
 
 ### Fixed

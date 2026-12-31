@@ -5,6 +5,40 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
   Uses locally-provided RSA key pairs to wrap and unwrap data keys using
   asymmetric encryption. Supports multiple padding schemes.
 
+  ## Choosing a padding scheme and key size
+
+  For new messages, use `{:oaep, :sha256}` or stronger with an RSA key of
+  3072 bits or more. The other options stay supported because the
+  specification defines them and existing messages need them:
+
+  - `:pkcs1_v1_5` - legacy; its decryption is prone to padding oracle attacks
+  - `{:oaep, :sha1}` - legacy; choose it only to interoperate with a system
+    that cannot use SHA-256. No warning is logged for it
+  - RSA keys under 3072 bits - below the 128-bit security level
+
+  ## Warnings
+
+  Wrapping a data key with `:pkcs1_v1_5`, or with an RSA key under 3072 bits,
+  still succeeds and logs a warning. Each of the two warnings is logged once per
+  running node, not once per message or per keyring, and names the key
+  namespace and key name of the keyring that triggered it. Creating a keyring
+  and unwrapping data keys never log.
+
+  To silence the warnings, raise this module's log level, for example when
+  your application starts:
+
+      Logger.put_module_level(AwsEncryptionSdk.Keyring.RawRsa, :error)
+
+  ## Moving to a stronger option
+
+  A keyring unwraps only with its own padding scheme and key, so keep the old
+  keyring for decrypting existing messages. Generate a new key pair, give it
+  its own key name, encrypt with the new keyring, and decrypt with both:
+
+      {:ok, new} = RawRsa.new("my-ns", "key-2", {:oaep, :sha256}, public_key: pub2, private_key: priv2)
+      {:ok, old} = RawRsa.new("my-ns", "key-1", :pkcs1_v1_5, private_key: priv1)
+      {:ok, decrypt_keyring} = AwsEncryptionSdk.Keyring.Multi.new(children: [new, old])
+
   ## Example
 
       iex> {:ok, public_key} = AwsEncryptionSdk.Keyring.RawRsa.load_public_key_pem(pem_string)
@@ -21,6 +55,8 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
 
   alias AwsEncryptionSdk.Keyring.Behaviour, as: KeyringBehaviour
   alias AwsEncryptionSdk.Materials.{DecryptionMaterials, EncryptedDataKey, EncryptionMaterials}
+
+  require Logger
 
   @typedoc "RSA padding scheme"
   @type padding_scheme ::
@@ -54,6 +90,10 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
     {:oaep, :sha384},
     {:oaep, :sha512}
   ]
+
+  # A modulus below 2^3071 is an RSA key under 3072 bits.
+  @min_recommended_bits 3072
+  @min_recommended_modulus Integer.pow(2, @min_recommended_bits - 1)
 
   @doc """
   Creates a new Raw RSA Keyring.
@@ -137,6 +177,10 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
   If materials don't have a plaintext data key, one will be generated.
   The wrapped key is added to the materials as an EDK.
 
+  Logs a warning, once per running node, when the padding scheme is
+  `:pkcs1_v1_5` or the RSA key is under 3072 bits. See "Warnings" in the
+  module documentation.
+
   ## Examples
 
       iex> {:ok, pub} = RawRsa.load_public_key_pem(pem)
@@ -157,6 +201,7 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
   def wrap_key(%__MODULE__{} = keyring, %EncryptionMaterials{} = materials) do
     with {:ok, materials} <- ensure_data_key(keyring, materials),
          {:ok, edk} <- encrypt_data_key(keyring, materials.plaintext_data_key) do
+      warn_if_weak(keyring)
       {:ok, EncryptionMaterials.add_encrypted_data_key(materials, edk)}
     end
   end
@@ -181,6 +226,44 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
       {:ok, edk}
     rescue
       _error -> {:error, :encryption_failed}
+    end
+  end
+
+  defp warn_if_weak(%__MODULE__{padding_scheme: scheme, public_key: public_key} = keyring) do
+    {:RSAPublicKey, modulus, _public_exponent} = public_key
+
+    if scheme == :pkcs1_v1_5 do
+      warn_once(:padding, keyring, fn ->
+        "PKCS#1 v1.5 padding. Use {:oaep, :sha256} or stronger"
+      end)
+    end
+
+    if modulus < @min_recommended_modulus do
+      warn_once(:key_size, keyring, fn ->
+        "a #{length(Integer.digits(modulus, 2))}-bit RSA key. " <>
+          "Use a key of #{@min_recommended_bits} bits or more"
+      end)
+    end
+
+    :ok
+  end
+
+  # wrap_key/2 runs for every message, so each weakness is logged once per
+  # node. The key set is fixed (two entries): key names are chosen by the
+  # host and may be unbounded.
+  defp warn_once(weakness, keyring, describe) do
+    key = {__MODULE__, :warned, weakness}
+
+    unless :persistent_term.get(key, false) do
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "AwsEncryptionSdk.Keyring.RawRsa (key namespace #{inspect(keyring.key_namespace)}, " <>
+          "key name #{inspect(keyring.key_name)}) wrapped a data key with #{describe.()} " <>
+          "for new messages, and keep this keyring to decrypt existing ones. Logged once per " <>
+          "node, so other keyrings may be affected. The module docs cover migrating and " <>
+          "silencing this warning."
+      )
     end
   end
 

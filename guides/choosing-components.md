@@ -80,7 +80,7 @@ Where are your master keys stored?
 | `AwsKmsMrk` | Multi-region DR | AWS KMS | For MRK keys only |
 | `AwsKmsMrkDiscovery` | Multi-region discovery | AWS KMS | Combine with filter |
 | `RawAes` | Local/testing | Your app | You manage key storage |
-| `RawRsa` | Asymmetric workflows | Your app | Encrypt-only or decrypt-only |
+| `RawRsa` | Asymmetric workflows | Your app | Encrypt-only or decrypt-only; use OAEP with SHA-256 or stronger and a 3072-bit or larger key |
 | `Multi` | Redundancy | Multiple | Combines other keyrings |
 
 ### Keyring Examples
@@ -106,6 +106,27 @@ alias AwsEncryptionSdk.Keyring.RawAes
 key = :crypto.strong_rand_bytes(32)  # 256-bit key
 {:ok, keyring} = RawAes.new("my-namespace", "my-key", key, :aes_256_gcm)
 ```
+
+#### Raw RSA (Asymmetric Workflows)
+
+```elixir
+alias AwsEncryptionSdk.Keyring.RawRsa
+
+# An RSA key of 3072 bits or more
+{:ok, public_key} = RawRsa.load_public_key_pem(public_key_pem)
+{:ok, keyring} = RawRsa.new("my-namespace", "my-key", {:oaep, :sha256}, public_key: public_key)
+```
+
+| Option | For new messages |
+|--------|------------------|
+| `{:oaep, :sha256}`, `{:oaep, :sha384}`, `{:oaep, :sha512}` | Recommended |
+| `{:oaep, :sha1}` | Only to interoperate with a system that cannot use SHA-256 |
+| `:pkcs1_v1_5` | Avoid; logs a warning when it wraps a data key |
+| RSA key under 3072 bits | Avoid; logs a warning when it wraps a data key |
+
+Every option still decrypts existing messages, without a warning. The
+`AwsEncryptionSdk.Keyring.RawRsa` module docs cover moving to a stronger
+option and silencing the warnings.
 
 #### Multi-Keyring (Redundancy)
 
