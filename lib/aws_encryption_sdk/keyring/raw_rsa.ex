@@ -21,23 +21,36 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
   Wrapping a data key with `:pkcs1_v1_5`, or with an RSA key under 3072 bits,
   still succeeds and logs a warning. Each of the two warnings is logged once per
   running node, not once per message or per keyring, and names the key
-  namespace and key name of the keyring that triggered it. Creating a keyring
-  and unwrapping data keys never log.
+  namespace and key name of the keyring that triggered it. Processes that wrap
+  for the first time at the same moment can each log it. Creating a keyring and
+  unwrapping data keys never log.
 
   To silence the warnings, raise this module's log level, for example when
   your application starts:
 
       Logger.put_module_level(AwsEncryptionSdk.Keyring.RawRsa, :error)
 
+  A warning that is due while silenced counts as logged, so after you lift the
+  silencer it stays silent until the node restarts.
+
   ## Moving to a stronger option
 
-  A keyring unwraps only with its own padding scheme and key, so keep the old
-  keyring for decrypting existing messages. Generate a new key pair, give it
-  its own key name, encrypt with the new keyring, and decrypt with both:
+  Existing messages still need the old key and padding scheme, so keep the old
+  keyring for decrypting. Generate a new key pair, give it a new key name, and
+  decrypt with both keyrings, the new one first:
 
       {:ok, new} = RawRsa.new("my-ns", "key-2", {:oaep, :sha256}, public_key: pub2, private_key: priv2)
       {:ok, old} = RawRsa.new("my-ns", "key-1", :pkcs1_v1_5, private_key: priv1)
       {:ok, decrypt_keyring} = AwsEncryptionSdk.Keyring.Multi.new(children: [new, old])
+
+  Give every reader both keyrings before any writer encrypts with the new one.
+
+  The new key name matters because a keyring tries any encrypted data key
+  that carries its key namespace and key name. With recent OpenSSL versions
+  (seen on 4.1.0), a `:pkcs1_v1_5` keyring can accept a data key that was
+  wrapped with OAEP and return a wrong key instead of an error. If the old and
+  new keyrings share a name and the old one is listed first, new messages then
+  fail to decrypt, even when the key pairs differ.
 
   ## Example
 
@@ -234,14 +247,14 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
 
     if scheme == :pkcs1_v1_5 do
       warn_once(:padding, keyring, fn ->
-        "PKCS#1 v1.5 padding. Use {:oaep, :sha256} or stronger"
+        "PKCS#1 v1.5 padding. For new messages use {:oaep, :sha256} or stronger"
       end)
     end
 
     if modulus < @min_recommended_modulus do
       warn_once(:key_size, keyring, fn ->
         "a #{length(Integer.digits(modulus, 2))}-bit RSA key. " <>
-          "Use a key of #{@min_recommended_bits} bits or more"
+          "For new messages use a key of #{@min_recommended_bits} bits or more"
       end)
     end
 
@@ -260,8 +273,8 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
       Logger.warning(
         "AwsEncryptionSdk.Keyring.RawRsa (key namespace #{inspect(keyring.key_namespace)}, " <>
           "key name #{inspect(keyring.key_name)}) wrapped a data key with #{describe.()} " <>
-          "for new messages, and keep this keyring to decrypt existing ones. Logged once per " <>
-          "node, so other keyrings may be affected. The module docs cover migrating and " <>
+          "under a new key name, and keep the old key to decrypt existing ones. Logged once " <>
+          "per node, so other keyrings may be affected. The module docs cover migrating and " <>
           "silencing this warning."
       )
     end
