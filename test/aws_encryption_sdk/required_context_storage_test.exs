@@ -27,6 +27,9 @@ defmodule AwsEncryptionSdk.RequiredContextStorageTest do
   alias AwsEncryptionSdk.Materials.DecryptionMaterials
   alias AwsEncryptionSdk.Stream
 
+  # The 2048-bit test key logs the weak-option warnings.
+  @moduletag :capture_log
+
   @pre_fix_dir Path.expand("../fixtures/pre_1_1_messages", __DIR__)
   @conforming_dir Path.expand("../fixtures/conforming_messages", __DIR__)
 

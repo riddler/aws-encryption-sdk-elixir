@@ -5,6 +5,9 @@ defmodule AwsEncryptionSdk.Keyring.RawRsaTest do
   alias AwsEncryptionSdk.Keyring.RawRsa
   alias AwsEncryptionSdk.Materials.{DecryptionMaterials, EncryptionMaterials}
 
+  # The 2048-bit test key logs the weak-option warnings.
+  @moduletag :capture_log
+
   # Generate test RSA key pair for unit tests
   setup_all do
     # Generate 2048-bit RSA key pair for testing

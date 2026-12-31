@@ -105,6 +105,8 @@ end
   key = :crypto.strong_rand_bytes(32)  # 256-bit
   ```
 
+- For RSA, wrap with `{:oaep, :sha256}` or stronger and a key of 3072 bits
+  or more
 - Store keys securely (HSM, secrets manager, encrypted config)
 - Rotate keys periodically
 - Never log or expose keys

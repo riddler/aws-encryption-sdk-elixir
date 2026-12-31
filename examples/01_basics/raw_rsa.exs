@@ -102,7 +102,8 @@ IO.puts("\n" <> String.duplicate("=", 60))
 IO.puts("Testing All Padding Schemes")
 IO.puts(String.duplicate("=", 60))
 
-# All 5 supported padding schemes
+# All 5 supported padding schemes. For new messages use OAEP with SHA-256 or
+# stronger; PKCS#1 v1.5 logs a warning when it wraps a data key.
 padding_schemes = [
   {:pkcs1_v1_5, "PKCS#1 v1.5"},
   {{:oaep, :sha1}, "OAEP-SHA1"},
