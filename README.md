@@ -79,13 +79,36 @@ end
 ```
 
 The range admits hosts already on hackney 1.x (with ex_aws 2.6), which
-carries the advisories listed in the CHANGELOG; the SDK's KMS requests
-use none of the affected options, and hackney 4.x (with ex_aws 2.7)
-stays recommended. Of those advisories, only GHSA-gp9c-pm5m-5cxr
-concerns SOCKS5; the SDK configures no SOCKS5 proxy.
+carries the advisories listed in the CHANGELOG under 1.0.1; the SDK's KMS
+requests use none of the affected options. Of those advisories, only
+GHSA-gp9c-pm5m-5cxr concerns SOCKS5; the SDK configures no SOCKS5 proxy.
+Later advisories also have no fix on that pair: CVE-2026-115693 (hackney
+1.24 and later, if you set `cacerts` or `cacertfile`), CVE-2026-117678
+(idna) and four in ex_aws, three of them S3 only.
 
-Without them the KMS-backed client module is simply not compiled;
-everything else works unchanged.
+Without the four AWS packages the KMS-backed client module is simply not
+compiled; everything else works unchanged.
+
+Your application resolves the AWS packages itself; this repository's
+`mix.lock` does not reach it. We recommend OTP 27 or later with at
+least these versions, as of 2026-12-31: hackney 4.15.2, ex_aws 2.8.0,
+ex_aws_kms 2.7.0 and ssl_verify_fun 1.1.8. The exceptions:
+
+- **On OTP 26**, use these versions: hackney 4.9.1, ex_aws 2.8.1,
+  ex_aws_kms 2.7.0 and ssl_verify_fun 1.1.8 or later. hackney 4.9.1
+  documents OTP 27+, but it builds and passes this package's tests on
+  OTP 26. Hex reports four advisories still open there: CVE-2026-141131,
+  CVE-2026-147783 and CVE-2026-150083 in hackney, and CVE-2026-117678 in
+  idna. The maintainers list more on GitHub, such as GHSA-vq25-wm63-vmvw
+  in h2 and GHSA-5577-x5fw-pp55 in hackney (HTTPS to IP addresses). The
+  OTP 27 versions above clear them all.
+- **With EC2 instance-role or ECS task-role credentials**, use ex_aws 2.8.0
+  or later. Earlier versions can follow a redirect when they request a
+  metadata token (CVE-2026-59697). ex_aws 2.8 works with hackney 4.x, or
+  with Req and no hackney if you set
+  `config :ex_aws, http_client: ExAws.Request.Req`, but does not resolve
+  beside hackney 1.x. There, ex_aws 2.6 follows that redirect only if you
+  set `force_redirect` in `:hackney_opts`, or use Req as its HTTP client.
 
 ## Usage
 
