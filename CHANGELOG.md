@@ -22,6 +22,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   right length still pass, about 1 in 250 for a 2048-bit RSA key, so keep
   giving a new key a new key name.
 
+### Security
+- Refreshes this repository's `mix.lock`, which development and CI use, to
+  clear 13 of the 17 dependency advisories Hex reported on 2026-12-31:
+  hackney 4.9.1, ex_aws 2.8.1, ex_aws_kms 2.7.0, ssl_verify_fun 1.1.9,
+  decimal 3.1.2 and yaml_elixir 2.13.1. Hex still reports CVE-2026-141131,
+  CVE-2026-147783 and CVE-2026-150083 (hackney) and CVE-2026-117678 (idna),
+  and the maintainers list more on GitHub for hackney, h2, quic and
+  webtransport. The hackney releases that take those fixes need OTP 27, and
+  this package supports OTP 26.
+- The lock does not reach applications that use this package, and upgrading
+  this package does not update their AWS client stack. Hosts using the KMS
+  keyrings should update it themselves; the README's "With AWS KMS" section
+  lists the versions for OTP 27 and OTP 26. Hosts on EC2 instance-role or
+  ECS task-role credentials should use ex_aws 2.8.0 or later, with hackney
+  4.x or Req, for CVE-2026-59697.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added
