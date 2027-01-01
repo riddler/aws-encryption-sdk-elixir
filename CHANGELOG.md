@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2027-01-01
+
 ### Fixed
 - Fixes `AwsEncryptionSdk.Keyring.RawRsa` accepting an unwrapped data key of
   any length. A key whose length is not the one the algorithm suite requires
@@ -447,7 +449,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Basic encryption and decryption operations with AES-GCM and key commitment (#10)
 - Test vector harness for AWS Encryption SDK compatibility testing (#13)
 
-[Unreleased]: https://github.com/riddler/aws-encryption-sdk-elixir/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/riddler/aws-encryption-sdk-elixir/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/riddler/aws-encryption-sdk-elixir/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/riddler/aws-encryption-sdk-elixir/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/riddler/aws-encryption-sdk-elixir/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/riddler/aws-encryption-sdk-elixir/compare/v1.2.0...v1.2.1
