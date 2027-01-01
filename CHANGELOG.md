@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Fixes `AwsEncryptionSdk.Keyring.RawRsa` accepting an unwrapped data key of
+  any length. A key whose length is not the one the algorithm suite requires
+  is now a failed unwrap: the keyring tries the next encrypted data key, and
+  a multi-keyring the next keyring. Before, a `:pkcs1_v1_5` keyring could
+  return a wrong key and stop the right keyring from being tried, because
+  OpenSSL 3.2 and later, and some patched older builds, answer a failed PKCS#1
+  v1.5 unwrap with random bytes instead of an error. When nothing else unwraps
+  the data key, the reason is the one any failed unwrap gives
+  (`:unable_to_decrypt_data_key` from this keyring), where
+  `AwsEncryptionSdk.Client` used to return
+  `:invalid_plaintext_data_key_length`. Random bytes that happen to have the
+  right length still pass, about 1 in 250 for a 2048-bit RSA key, so keep
+  giving a new key a new key name.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added

@@ -2,6 +2,9 @@ defmodule AwsEncryptionSdk.Keyring.MultiTest do
   use ExUnit.Case, async: true
 
   alias AwsEncryptionSdk.AlgorithmSuite
+  alias AwsEncryptionSdk.Client
+  alias AwsEncryptionSdk.Cmm.Default
+  alias AwsEncryptionSdk.Encrypt
 
   alias AwsEncryptionSdk.Keyring.{
     AwsKms,
@@ -9,11 +12,12 @@ defmodule AwsEncryptionSdk.Keyring.MultiTest do
     AwsKmsMrk,
     AwsKmsMrkDiscovery,
     Multi,
-    RawAes
+    RawAes,
+    RawRsa
   }
 
   alias AwsEncryptionSdk.Keyring.KmsClient.Mock
-  alias AwsEncryptionSdk.Materials.{DecryptionMaterials, EncryptionMaterials}
+  alias AwsEncryptionSdk.Materials.{DecryptionMaterials, EncryptedDataKey, EncryptionMaterials}
 
   # Helper to create a test keyring
   defp create_aes_keyring(name \\ "test-key") do
@@ -208,6 +212,76 @@ defmodule AwsEncryptionSdk.Keyring.MultiTest do
       result = Multi.unwrap_key(multi, dec_materials, [])
 
       assert {:error, {:all_keyrings_failed, _errors}} = result
+    end
+  end
+
+  # An old PKCS#1 v1.5 keyring listed before a new one with the same key name.
+  # The first encrypted data key unwraps under the old key to 31 bytes, standing
+  # in for the random bytes OpenSSL 3.2 and later, and some patched older builds,
+  # return. The second is longer than the old modulus, so the old key always
+  # refuses it.
+  describe "unwrap_key/3 with old and new raw RSA keyrings sharing a name" do
+    @describetag :capture_log
+
+    setup do
+      {old_public, old} = rsa_keyring(2048, :pkcs1_v1_5)
+      {_new_public, new} = rsa_keyring(3072, {:oaep, :sha256})
+      suite = AlgorithmSuite.aes_256_gcm_hkdf_sha512_commit_key()
+      {:ok, wrapped} = RawRsa.wrap_key(new, EncryptionMaterials.new_for_encrypt(suite, %{}))
+
+      ciphertext =
+        :public_key.encrypt_public(
+          :crypto.strong_rand_bytes(31),
+          old_public,
+          RawRsa.padding_options(:pkcs1_v1_5)
+        )
+
+      wrong_length = EncryptedDataKey.new("ns", "shared", ciphertext)
+      {:ok, multi} = Multi.new(children: [old, new])
+
+      {:ok,
+       multi: multi,
+       old: old,
+       suite: suite,
+       wrong_length: wrong_length,
+       wrapped: %{wrapped | encrypted_data_keys: [wrong_length | wrapped.encrypted_data_keys]}}
+    end
+
+    test "moves on when the old keyring unwraps a key of the wrong length", context do
+      materials = DecryptionMaterials.new_for_decrypt(context.suite, %{})
+      edks = context.wrapped.encrypted_data_keys
+
+      assert {:ok, result} = Multi.unwrap_key(context.multi, materials, edks)
+      assert result.plaintext_data_key == context.wrapped.plaintext_data_key
+    end
+
+    test "decrypts the message through the client", context do
+      {:ok, message} = Encrypt.encrypt(context.wrapped, "hello")
+      client = Client.new(Default.new(context.multi))
+
+      assert {:ok, %{plaintext: "hello"}} = Client.decrypt(client, message.ciphertext)
+    end
+
+    test "the client reports a wrong length as any failed unwrap", context do
+      {:ok, message} =
+        Encrypt.encrypt(%{context.wrapped | encrypted_data_keys: [context.wrong_length]}, "hello")
+
+      assert {:error, :unable_to_decrypt_data_key} =
+               Client.decrypt(Client.new(Default.new(context.old)), message.ciphertext)
+
+      assert {:error,
+              {:all_keyrings_failed, [:unable_to_decrypt_data_key, :unable_to_decrypt_data_key]}} =
+               Client.decrypt(Client.new(Default.new(context.multi)), message.ciphertext)
+    end
+
+    defp rsa_keyring(bits, scheme) do
+      private_key = :public_key.generate_key({:rsa, bits, 65_537})
+      public_key = {:RSAPublicKey, elem(private_key, 2), elem(private_key, 3)}
+
+      {:ok, keyring} =
+        RawRsa.new("ns", "shared", scheme, public_key: public_key, private_key: private_key)
+
+      {public_key, keyring}
     end
   end
 

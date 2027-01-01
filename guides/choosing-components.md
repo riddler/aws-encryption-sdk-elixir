@@ -126,7 +126,8 @@ alias AwsEncryptionSdk.Keyring.RawRsa
 
 Every option still decrypts existing messages, without a warning. The
 `AwsEncryptionSdk.Keyring.RawRsa` module docs cover moving to a stronger
-option, which needs a new key name, and silencing the warnings.
+option, which needs a new key name (without one, a few new messages can still
+fail to decrypt), and silencing the warnings.
 
 #### Multi-Keyring (Redundancy)
 
