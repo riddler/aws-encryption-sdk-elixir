@@ -8,7 +8,7 @@ defmodule AwsEncryptionSdk.Keyring.RawRsaWarningTest do
   alias AwsEncryptionSdk.Client
   alias AwsEncryptionSdk.Cmm.Default
   alias AwsEncryptionSdk.Keyring.{Multi, RawRsa}
-  alias AwsEncryptionSdk.Materials.{DecryptionMaterials, EncryptionMaterials}
+  alias AwsEncryptionSdk.Materials.{DecryptionMaterials, EncryptedDataKey, EncryptionMaterials}
 
   @padding_text "PKCS#1 v1.5 padding"
   @key_size_text "-bit RSA key"
@@ -137,6 +137,29 @@ defmodule AwsEncryptionSdk.Keyring.RawRsaWarningTest do
               )
 
             assert unwrapped.plaintext_data_key == wrapped.plaintext_data_key
+          end)
+
+        assert log == "", "Unexpected log for #{inspect(scheme)}: #{log}"
+      end
+    end
+
+    test "a data key of the wrong length logs nothing", %{weak: weak, suite: suite} do
+      materials = DecryptionMaterials.new_for_decrypt(suite, %{})
+
+      for scheme <- @all_schemes do
+        ciphertext =
+          :public_key.encrypt_public(
+            :crypto.strong_rand_bytes(31),
+            weak.public,
+            RawRsa.padding_options(scheme)
+          )
+
+        edk = EncryptedDataKey.new("test-ns", "test-key", ciphertext)
+
+        log =
+          capture_log(fn ->
+            assert {:error, :unable_to_decrypt_data_key} =
+                     RawRsa.unwrap_key(keyring(scheme, weak), materials, [edk])
           end)
 
         assert log == "", "Unexpected log for #{inspect(scheme)}: #{log}"

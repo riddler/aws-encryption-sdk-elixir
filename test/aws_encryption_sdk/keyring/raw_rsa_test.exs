@@ -3,7 +3,7 @@ defmodule AwsEncryptionSdk.Keyring.RawRsaTest do
 
   alias AwsEncryptionSdk.AlgorithmSuite
   alias AwsEncryptionSdk.Keyring.RawRsa
-  alias AwsEncryptionSdk.Materials.{DecryptionMaterials, EncryptionMaterials}
+  alias AwsEncryptionSdk.Materials.{DecryptionMaterials, EncryptedDataKey, EncryptionMaterials}
 
   # The 2048-bit test key logs the weak-option warnings.
   @moduletag :capture_log
@@ -230,7 +230,6 @@ defmodule AwsEncryptionSdk.Keyring.RawRsaTest do
       ec = %{}
 
       # Create an EDK with corrupted ciphertext that will fail to decrypt
-      alias AwsEncryptionSdk.Materials.EncryptedDataKey
       corrupted_edk = EncryptedDataKey.new("test-ns", "test-key", <<0, 1, 2, 3, 4, 5>>)
 
       dec_materials = DecryptionMaterials.new_for_decrypt(suite, ec)
@@ -247,13 +246,76 @@ defmodule AwsEncryptionSdk.Keyring.RawRsaTest do
         RawRsa.new("test-ns", "test-key", {:oaep, :sha256}, private_key: invalid_private_key)
 
       suite = AlgorithmSuite.aes_256_gcm_hkdf_sha512_commit_key()
-      alias AwsEncryptionSdk.Materials.EncryptedDataKey
       edk = EncryptedDataKey.new("test-ns", "test-key", :crypto.strong_rand_bytes(256))
 
       dec_materials = DecryptionMaterials.new_for_decrypt(suite, %{})
 
       assert {:error, :unable_to_decrypt_data_key} =
                RawRsa.unwrap_key(keyring, dec_materials, [edk])
+    end
+  end
+
+  # Every plaintext here is really wrapped to the public key, so no assertion
+  # depends on the random bytes OpenSSL 3.2 and later, and some patched older
+  # builds, return for bad PKCS#1 v1.5 padding.
+  describe "unwrap_key/3 with a data key of the wrong length" do
+    @padding_schemes [
+      :pkcs1_v1_5,
+      {:oaep, :sha1},
+      {:oaep, :sha256},
+      {:oaep, :sha384},
+      {:oaep, :sha512}
+    ]
+
+    test "fails exactly as an ordinary failed unwrap does", %{private_key: priv, public_key: pub} do
+      for scheme <- @padding_schemes, {suite, length} <- suites_by_key_length() do
+        {:ok, keyring} = RawRsa.new("ns", "key", scheme, private_key: priv)
+        materials = DecryptionMaterials.new_for_decrypt(suite, %{})
+
+        # Longer than the modulus: RSA refuses it under every padding scheme.
+        unreadable = EncryptedDataKey.new("ns", "key", :binary.copy(<<255>>, 257))
+        ordinary_failure = RawRsa.unwrap_key(keyring, materials, [unreadable])
+        assert ordinary_failure == {:error, :unable_to_decrypt_data_key}
+
+        for wrong_length <- [0, 1, 16, 24, 32, length - 1, length + 1], wrong_length != length do
+          edk = wrapped_edk(pub, scheme, :crypto.strong_rand_bytes(wrong_length))
+
+          assert RawRsa.unwrap_key(keyring, materials, [edk]) == ordinary_failure,
+                 "#{inspect(scheme)}: #{wrong_length} bytes for a #{length}-byte data key"
+        end
+      end
+    end
+
+    test "tries the next encrypted data key", %{private_key: priv, public_key: pub} do
+      for scheme <- @padding_schemes, {suite, length} <- suites_by_key_length() do
+        {:ok, keyring} = RawRsa.new("ns", "key", scheme, private_key: priv)
+        materials = DecryptionMaterials.new_for_decrypt(suite, %{})
+        data_key = :crypto.strong_rand_bytes(length)
+
+        edks = [
+          wrapped_edk(pub, scheme, :crypto.strong_rand_bytes(length - 1)),
+          wrapped_edk(pub, scheme, data_key)
+        ]
+
+        assert {:ok, result} = RawRsa.unwrap_key(keyring, materials, edks)
+        assert result.plaintext_data_key == data_key
+      end
+    end
+
+    defp wrapped_edk(public_key, scheme, plaintext) do
+      ciphertext =
+        :public_key.encrypt_public(plaintext, public_key, RawRsa.padding_options(scheme))
+
+      EncryptedDataKey.new("ns", "key", ciphertext)
+    end
+
+    defp suites_by_key_length do
+      [
+        {AlgorithmSuite.aes_128_gcm_iv12_tag16_hkdf_sha256(), 16},
+        {AlgorithmSuite.aes_192_gcm_iv12_tag16_hkdf_sha256(), 24},
+        {AlgorithmSuite.aes_256_gcm_hkdf_sha512_commit_key(), 32},
+        {AlgorithmSuite.aes_256_gcm_iv12_tag16_no_kdf(), 32}
+      ]
     end
   end
 
@@ -296,6 +358,14 @@ defmodule AwsEncryptionSdk.Keyring.RawRsaTest do
 
       assert dec_result.plaintext_data_key == enc_result.plaintext_data_key,
              "Round-trip failed for #{inspect(scheme)}"
+    end
+  end
+
+  describe "round-trip all data key lengths" do
+    test "round-trips every padding scheme", %{public_key: pub, private_key: priv} do
+      for scheme <- @padding_schemes, {suite, _length} <- suites_by_key_length() do
+        assert_round_trip(pub, priv, scheme, suite)
+      end
     end
   end
 

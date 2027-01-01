@@ -46,11 +46,14 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
   Give every reader both keyrings before any writer encrypts with the new one.
 
   The new key name matters because a keyring tries any encrypted data key
-  that carries its key namespace and key name. With recent OpenSSL versions
-  (seen on 4.1.0), a `:pkcs1_v1_5` keyring can accept a data key that was
-  wrapped with OAEP and return a wrong key instead of an error. If the old and
-  new keyrings share a name and the old one is listed first, new messages then
-  fail to decrypt, even when the key pairs differ.
+  that carries its key namespace and key name. OpenSSL 3.2 and later, and some
+  patched older builds, answer a failed `:pkcs1_v1_5` unwrap with random bytes
+  of a random length instead of an error. This keyring treats an answer of the
+  wrong length for the algorithm suite as a failed unwrap, so a multi-keyring
+  moves on to the next keyring. An answer that happens to have the right length
+  still passes: about 1 in 250 when the old RSA key has 2048 bits and 1 in 375
+  when it has 3072. If the old and new keyrings share a name and the old one is
+  listed first, those messages fail to decrypt, even when the key pairs differ.
 
   ## Example
 
@@ -286,7 +289,8 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
   Iterates through EDKs to find one that:
   1. Has matching key_provider_id (key_namespace)
   2. Has matching key_provider_info (key_name)
-  3. Successfully decrypts with this keyring's private key
+  3. Successfully decrypts with this keyring's private key, to a data key of
+     the length the algorithm suite requires
 
   ## Returns
 
@@ -322,7 +326,7 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
   defp try_decrypt_edks(keyring, materials, edks) do
     result =
       Enum.reduce_while(edks, :no_match, fn edk, _acc ->
-        case try_decrypt_edk(keyring, edk) do
+        case try_decrypt_edk(keyring, materials.algorithm_suite, edk) do
           {:ok, plaintext_key} -> {:halt, {:ok, plaintext_key}}
           {:error, _reason} -> {:cont, :no_match}
         end
@@ -337,12 +341,28 @@ defmodule AwsEncryptionSdk.Keyring.RawRsa do
     end
   end
 
-  defp try_decrypt_edk(keyring, edk) do
+  defp try_decrypt_edk(keyring, suite, edk) do
     with :ok <- match_provider_id(keyring, edk),
-         :ok <- match_key_name(keyring, edk) do
-      decrypt_with_private_key(keyring, edk.ciphertext)
+         :ok <- match_key_name(keyring, edk),
+         {:ok, plaintext} <- decrypt_with_private_key(keyring, edk.ciphertext) do
+      validate_plaintext_length(plaintext, suite.kdf_input_length)
     end
   end
+
+  # OpenSSL 3.2 and later, and some patched older builds, answer a failed PKCS#1
+  # v1.5 unwrap with random bytes of a random length, not an error. The reason
+  # here is the one a failed RSA decryption gives, on purpose: a caller able to
+  # tell the two apart would have a padding oracle. Keep it that way, and do not
+  # log which check failed.
+  # What this cannot hide: an answer of the right length is used as the data key,
+  # and if it is wrong, decryption fails later with a different reason. When
+  # another encrypted data key or keyring would work, such an answer also makes
+  # decryption fail where a wrong-length one lets it succeed, and the time taken
+  # differs.
+  defp validate_plaintext_length(plaintext, expected) when byte_size(plaintext) == expected,
+    do: {:ok, plaintext}
+
+  defp validate_plaintext_length(_plaintext, _expected), do: {:error, :decryption_failed}
 
   defp match_provider_id(keyring, edk) do
     if edk.key_provider_id == keyring.key_namespace do
